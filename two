@@ -1,0 +1,210 @@
+export interface MusicSkillParams {
+  keySignature: string; // e.g., "A Minor", "D Dorian", "C Major"
+  tempo?: number; // Target BPM (maps to studio.bpm)
+  swing?: number; // Optional 0.0 - 1.0 override
+  targetPatternId?: string; // e.g., "pattern_b"; defaults to studio.activePatternId
+  regenerateDrums?: boolean; // Optional groove refresh alongside solo/harmony update
+}
+
+export interface SoloNote {
+  step: number; // 0..15
+  note: string; // e.g., "A3", "C4", "E4"
+  freq: number; // Hz (A4 = 440)
+  durationSteps: number;
+}
+
+export interface DrumTrack {
+  id: string;
+  name: string;
+  muted: boolean;
+  soloed: boolean;
+  volume: number;
+  steps: boolean[]; // length 16
+  accents: boolean[]; // length 16
+}
+
+export interface StudioPattern {
+  id: string;
+  name: string;
+  description: string;
+  tracks: DrumTrack[];
+  soloNotes: SoloNote[];
+}
+
+export interface SongSection {
+  id: string;
+  patternId: string;
+  name: string;
+  repeats: number;
+}
+
+export interface IngridStudioState {
+  project: string;
+  timestamp: string;
+  bpm: number;
+  swing: number;
+  activePatternId: string;
+  patterns: StudioPattern[];
+  songSections: SongSection[];
+}
+
+import { SoloNote } from "./types";
+
+const ROOT_SEMITONES: Record<string, number> = {
+  C: 0, "C#": 1, Db: 1,
+  D: 2, "D#": 3, Eb: 3,
+  E: 4, Fb: 4,
+  F: 5, "F#": 6, Gb: 6,
+  G: 7, "G#": 8, Ab: 8,
+  A: 9, "A#": 10, Bb: 10,
+  B: 11, Cb: 11,
+};
+
+// Scale intervals in semitones from root
+const MODE_INTERVALS: Record<string, number[]> = {
+  major: [0, 2, 4, 5, 7, 9, 11],
+  ionian: [0, 2, 4, 5, 7, 9, 11],
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  aeolian: [0, 2, 3, 5, 7, 8, 10],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  phrygian: [0, 1, 3, 5, 7, 8, 10],
+  lydian: [0, 2, 4, 6, 7, 9, 11],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  locrian: [0, 1, 3, 5, 6, 8, 10],
+};
+
+const NOTE_NAMES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+export function midiToFreq(midi: number): number {
+  return Number((440 * Math.pow(2, (midi - 69) / 12)).toFixed(2));
+}
+
+export function midiToNoteName(midi: number): string {
+  const pitchClass = ((midi % 12) + 12) % 12;
+  const octave = Math.floor(midi / 12) - 1;
+  return `${NOTE_NAMES_SHARP[pitchClass]}${octave}`;
+}
+
+export function parseKeySignature(keySignature: string): { rootMidi: number; intervals: number[] } {
+  const parts = keySignature.trim().split(/\s+/);
+  const rootToken = parts[0] ?? "A";
+  const modeToken = (parts[1] ?? "minor").toLowerCase();
+
+  const rootPc = ROOT_SEMITONES[rootToken] ?? 9; // Default A
+  const intervals = MODE_INTERVALS[modeToken] ?? MODE_INTERVALS.minor;
+
+  // Anchor around octave 3 (MIDI 48 = C3 -> A3 = 57)
+  const rootMidi = 48 + rootPc;
+  return { rootMidi, intervals };
+}
+
+export function scaleDegreeToSoloNote(
+  keySignature: string,
+  degreeIndex: number, // 0 = tonic, 2 = 3rd, 4 = 5th, etc.
+  octaveOffset: number,
+  step: number,
+  durationSteps: number
+): SoloNote {
+  const { rootMidi, intervals } = parseKeySignature(keySignature);
+  const len = intervals.length;
+  const wrappedIdx = ((degreeIndex % len) + len) % len;
+  const extraOctaves = Math.floor(degreeIndex / len) + octaveOffset;
+  const midi = rootMidi + intervals[wrappedIdx] + extraOctaves * 12;
+
+  return {
+    step,
+    note: midiToNoteName(midi),
+    freq: midiToFreq(midi),
+    durationSteps,
+  };
+}
+
+import { IngridStudioState, MusicSkillParams, SoloNote, StudioPattern } from "./types";
+import { scaleDegreeToSoloNote } from "./theoryMapper";
+
+function buildSoloNotesForPattern(patternId: string, keySignature: string): SoloNote[] {
+  switch (patternId) {
+    case "pattern_a": // Intro: root & minor/major 3rd anchor
+      return [
+        scaleDegreeToSoloNote(keySignature, 0, 0, 0, 4),
+        scaleDegreeToSoloNote(keySignature, 2, 0, 8, 4),
+      ];
+    case "pattern_b": // Verse: root -> 4th -> 5th phrasing
+      return [
+        scaleDegreeToSoloNote(keySignature, 0, 0, 0, 2),
+        scaleDegreeToSoloNote(keySignature, 3, 0, 4, 2),
+        scaleDegreeToSoloNote(keySignature, 4, 0, 8, 4),
+      ];
+    case "pattern_c": // Chorus: upper-octave descending motif
+      return [
+        scaleDegreeToSoloNote(keySignature, 0, 1, 0, 2),
+        scaleDegreeToSoloNote(keySignature, 6, 0, 4, 2),
+        scaleDegreeToSoloNote(keySignature, 4, 0, 8, 2),
+        scaleDegreeToSoloNote(keySignature, 3, 0, 12, 4),
+      ];
+    case "pattern_d": // Drum Solo: keep solo notes clear for percussion showcase
+      return [];
+    case "pattern_e": // Outro: sustained tonic resolution
+      return [
+        scaleDegreeToSoloNote(keySignature, 0, 0, 0, 8),
+      ];
+    default:
+      return [
+        scaleDegreeToSoloNote(keySignature, 0, 0, 0, 4),
+      ];
+  }
+}
+
+function updateSinglePattern(
+  pattern: StudioPattern,
+  params: MusicSkillParams,
+  shouldUpdateSolo: boolean
+): StudioPattern {
+  const soloNotes = shouldUpdateSolo
+    ? buildSoloNotesForPattern(pattern.id, params.keySignature)
+    : pattern.soloNotes;
+
+  if (!params.regenerateDrums) {
+    return { ...pattern, soloNotes };
+  }
+
+  // Optional tempo-aware accent nudge: higher BPMs emphasize downbeats (steps 0 and 8)
+  const isHighTempo = (params.tempo ?? 124) >= 128;
+  const tracks = pattern.tracks.map((track) => {
+    if (track.id !== "kick" && track.id !== "hihat_closed") return track;
+    const accents = track.accents.map((acc, idx) =>
+      isHighTempo && (idx === 0 || idx === 8) ? track.steps[idx] : acc
+    );
+    return { ...track, accents };
+  });
+
+  return { ...pattern, tracks, soloNotes };
+}
+
+export function applyMusicSkillToStudio(
+  state: IngridStudioState,
+  params: MusicSkillParams
+): IngridStudioState {
+  const targetId = params.targetPatternId ?? state.activePatternId;
+  const updateAllPatterns = !params.targetPatternId;
+
+  const nextPatterns = state.patterns.map((pattern) => {
+    const isTarget = updateAllPatterns || pattern.id === targetId;
+    return updateSinglePattern(pattern, params, isTarget);
+  });
+
+  return {
+    ...state,
+    timestamp: new Date().toISOString(),
+    bpm: typeof params.tempo === "number" ? params.tempo : state.bpm,
+    swing: typeof params.swing === "number" ? params.swing : state.swing,
+    patterns: nextPatterns,
+  };
+}
+
+const updatedState = applyMusicSkillToStudio(currentStudioState, {
+  keySignature: "D Dorian",
+  tempo: 126,
+  swing: 0.12,
+  regenerateDrums: false,
+});

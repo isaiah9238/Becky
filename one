@@ -1,0 +1,396 @@
+import { DrumTrack, IngridStudioState, SoloNote, StudioPattern } from "./types";
+
+export interface SequencerCallbacks {
+  onStep?: (step: number, patternId: string) => void;
+}
+
+export class IngridAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private isRunning = false;
+  private currentStep = 0;
+  private nextStepTime = 0;
+  private timerId: number | null = null;
+
+  // Lookahead scheduler config (in seconds / ms)
+  private readonly lookaheadSec = 0.1;
+  private readonly scheduleIntervalMs = 25;
+
+  private state: IngridStudioState | null = null;
+  private callbacks: SequencerCallbacks = {};
+
+  private ensureContext(): AudioContext {
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      this.ctx = new AudioCtx();
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 0.8;
+      this.masterGain.connect(this.ctx.destination);
+
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+    }
+
+    if (this.ctx.state === "suspended") {
+      void this.ctx.resume();
+    }
+
+    return this.ctx;
+  }
+
+  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = ctx.sampleRate * 1.5;
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  public updateState(nextState: IngridStudioState): void {
+    this.state = nextState;
+  }
+
+  public start(state: IngridStudioState, callbacks: SequencerCallbacks = {}): void {
+    this.state = state;
+    this.callbacks = callbacks;
+
+    if (this.isRunning) return;
+
+    const ctx = this.ensureContext();
+    this.isRunning = true;
+    this.currentStep = 0;
+    this.nextStepTime = ctx.currentTime + 0.03;
+
+    this.timerId = window.setInterval(() => this.scheduler(), this.scheduleIntervalMs);
+  }
+
+  public stop(): void {
+    this.isRunning = false;
+    if (this.timerId !== null) {
+      window.clearInterval(this.timerId);
+      this.timerId = null;
+    }
+  }
+
+  private getStepDurationSec(bpm: number): number {
+    // 16 steps per 4/4 bar => 4 steps per beat
+    const secondsPerBeat = 60 / Math.max(20, Math.min(300, bpm));
+    return secondsPerBeat / 4;
+  }
+
+  private getSwingOffsetSec(step: number, stepSec: number, swing: number): number {
+    // Apply swing delay to odd 16th-note steps (off-beats: 1, 3, 5, ..., 15)
+    if (step % 2 === 1) {
+      const clampedSwing = Math.max(0, Math.min(0.75, swing));
+      return stepSec * clampedSwing * 0.66;
+    }
+    return 0;
+  }
+
+  private scheduler(): void {
+    if (!this.isRunning || !this.ctx || !this.state) return;
+
+    const stepSec = this.getStepDurationSec(this.state.bpm);
+
+    while (this.nextStepTime < this.ctx.currentTime + this.lookaheadSec) {
+      const pattern =
+        this.state.patterns.find((p) => p.id === this.state!.activePatternId) ??
+        this.state.patterns[0];
+
+      if (pattern) {
+        const swingOffset = this.getSwingOffsetSec(
+          this.currentStep,
+          stepSec,
+          this.state.swing
+        );
+        const triggerTime = this.nextStepTime + swingOffset;
+
+        this.schedulePatternStep(pattern, this.currentStep, triggerTime, stepSec);
+
+        const stepForUi = this.currentStep;
+        const patternIdForUi = pattern.id;
+        window.setTimeout(() => {
+          this.callbacks.onStep?.(stepForUi, patternIdForUi);
+        }, Math.max(0, (triggerTime - this.ctx.currentTime) * 1000));
+      }
+
+      this.nextStepTime += stepSec;
+      this.currentStep = (this.currentStep + 1) % 16;
+    }
+  }
+
+  private schedulePatternStep(
+    pattern: StudioPattern,
+    step: number,
+    time: number,
+    stepSec: number
+  ): void {
+    const anySoloed = pattern.tracks.some((t) => t.soloed);
+
+    for (const track of pattern.tracks) {
+      if (track.muted) continue;
+      if (anySoloed && !track.soloed) continue;
+      if (!track.steps[step]) continue;
+
+      const accented = Boolean(track.accents?.[step]);
+      const velocityGain = Math.max(0, Math.min(1, track.volume)) * (accented ? 1.25 : 0.85);
+      this.triggerDrum(track, time, velocityGain);
+    }
+
+    for (const note of pattern.soloNotes) {
+      if (note.step === step) {
+        const durationSec = Math.max(0.05, note.durationSteps * stepSec * 0.92);
+        this.triggerSoloNote(note, time, durationSec);
+      }
+    }
+  }
+
+  private triggerDrum(track: DrumTrack, time: number, gainAmount: number): void {
+    if (!this.ctx || !this.masterGain) return;
+
+    switch (track.id) {
+      case "kick":
+        this.playKick(time, gainAmount);
+        break;
+      case "snare":
+        this.playSnare(time, gainAmount);
+        break;
+      case "hihat_closed":
+        this.playHat(time, gainAmount * 0.55, 0.055, 8500);
+        break;
+      case "hihat_open":
+        this.playHat(time, gainAmount * 0.65, 0.28, 7200);
+        break;
+      case "tom_high":
+        this.playTom(time, gainAmount, 190, 95);
+        break;
+      case "tom_low":
+        this.playTom(time, gainAmount, 125, 55);
+        break;
+      case "clap":
+        this.playClap(time, gainAmount);
+        break;
+      case "crash":
+        this.playHat(time, gainAmount * 0.75, 0.75, 5200);
+        break;
+      default:
+        this.playTom(time, gainAmount, 160, 80);
+        break;
+    }
+  }
+
+  private playKick(time: number, gainAmount: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(145, time);
+    osc.frequency.exponentialRampToValueAtTime(42, time + 0.14);
+
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(gainAmount, time + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.32);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + 0.34);
+  }
+
+  private playSnare(time: number, gainAmount: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    // Noise snap
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "highpass";
+    filter.frequency.setValueAtTime(1100, time);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(gainAmount * 0.75, time);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.masterGain);
+    noise.start(time);
+    noise.stop(time + 0.19);
+
+    // Body thump
+    const osc = this.ctx.createOscillator();
+    const oscGain = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(185, time);
+    osc.frequency.exponentialRampToValueAtTime(95, time + 0.08);
+
+    oscGain.gain.setValueAtTime(gainAmount * 0.5, time);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, time + 0.09);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.1);
+  }
+
+  private playHat(
+    time: number,
+    gainAmount: number,
+    decaySec: number,
+    cutoffHz: number
+  ): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "highpass";
+    filter.frequency.setValueAtTime(cutoffHz, time);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0.001, gainAmount), time);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + decaySec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    src.start(time);
+    src.stop(time + decaySec + 0.02);
+  }
+
+  private playTom(
+    time: number,
+    gainAmount: number,
+    startFreq: number,
+    endFreq: number
+  ): void {
+    if (!this.ctx || !this.masterGain) return;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(startFreq, time);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.2);
+
+    gain.gain.setValueAtTime(gainAmount * 0.85, time);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.24);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + 0.25);
+  }
+
+  private playClap(time: number, gainAmount: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(1600, time);
+    filter.Q.setValueAtTime(1.8, time);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, time);
+
+    // Short multi-burst envelope
+    const bursts = [0, 0.012, 0.024];
+    for (const offset of bursts) {
+      gain.gain.setValueAtTime(gainAmount * 0.65, time + offset);
+      gain.gain.exponentialRampToValueAtTime(0.05, time + offset + 0.01);
+    }
+    gain.gain.setValueAtTime(gainAmount * 0.7, time + 0.036);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.22);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    src.start(time);
+    src.stop(time + 0.24);
+  }
+
+  private triggerSoloNote(note: SoloNote, time: number, durationSec: number): void {
+    if (!this.ctx || !this.masterGain || !note.freq) return;
+
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(note.freq, time);
+
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(note.freq * 4, time);
+    filter.frequency.exponentialRampToValueAtTime(note.freq * 1.5, time + durationSec);
+
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(0.22, time + 0.015);
+    gain.gain.setValueAtTime(0.18, time + Math.max(0.02, durationSec - 0.04));
+    gain.gain.exponentialRampToValueAtTime(0.001, time + durationSec);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + durationSec + 0.02);
+  }
+}
+
+import { useEffect, useRef, useState } from "react";
+import { IngridAudioEngine } from "./ingridAudioEngine";
+import { IngridStudioState } from "./types";
+
+export function useIngridPlayback(studioState: IngridStudioState) {
+  const engineRef = useRef<IngridAudioEngine | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [activeStep, setActiveStep] = useState<number>(0);
+
+  if (!engineRef.current) {
+    engineRef.current = new IngridAudioEngine();
+  }
+
+  useEffect(() => {
+    engineRef.current?.updateState(studioState);
+  }, [studioState]);
+
+  useEffect(() => {
+    return () => {
+      engineRef.current?.stop();
+    };
+  }, []);
+
+  const togglePlay = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    if (isPlaying) {
+      engine.stop();
+      setIsPlaying(false);
+    } else {
+      setIsPlaying(true);
+      engine.start(studioState, {
+        onStep: (step) => setActiveStep(step),
+      });
+    }
+  };
+
+  return { isPlaying, activeStep, togglePlay };
+}

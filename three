@@ -1,0 +1,162 @@
+import React, { useState } from "react";
+import { IngridStudioState, MusicSkillParams } from "./types";
+
+interface MusicSkillTransportBarProps {
+  state: IngridStudioState;
+  isPlaying: boolean;
+  onTogglePlay: () => void;
+  onSelectPattern: (patternId: string) => void;
+  onApplyMusicSkill: (params: MusicSkillParams) => Promise<void> | void;
+}
+
+const KEY_SIGNATURES = [
+  "A Minor",
+  "C Major",
+  "D Dorian",
+  "E Phrygian",
+  "F Lydian",
+  "G Mixolydian",
+];
+
+export const MusicSkillTransportBar: React.FC<MusicSkillTransportBarProps> = ({
+  state,
+  isPlaying,
+  onTogglePlay,
+  onSelectPattern,
+  onApplyMusicSkill,
+}) => {
+  const [keySignature, setKeySignature] = useState<string>("A Minor");
+  const [bpmDraft, setBpmDraft] = useState<number>(state.bpm);
+  const [swingPctDraft, setSwingPctDraft] = useState<number>(
+    Math.round(state.swing * 100)
+  );
+  const [scope, setScope] = useState<"active" | "all">("active");
+  const [regenerateDrums, setRegenerateDrums] = useState<boolean>(false);
+  const [isApplying, setIsApplying] = useState<boolean>(false);
+
+  const handleApply = async () => {
+    setIsApplying(true);
+    try {
+      await onApplyMusicSkill({
+        keySignature,
+        tempo: bpmDraft,
+        swing: Math.max(0, Math.min(1, swingPctDraft / 100)),
+        targetPatternId: scope === "active" ? state.activePatternId : undefined,
+        regenerateDrums,
+      });
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Master Transport and Music Skill Controls"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950 px-4 py-3 text-sm text-neutral-100"
+    >
+      {/* Master Transport & Patterns */}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          className="rounded bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500"
+        >
+          {isPlaying ? "■ Stop" : "▶ Play"}
+        </button>
+
+        <label className="flex items-center gap-1.5 text-neutral-300">
+          <span>BPM</span>
+          <input
+            type="number"
+            min={40}
+            max={240}
+            value={bpmDraft}
+            onChange={(e) => setBpmDraft(Number(e.target.value) || 124)}
+            className="w-16 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-neutral-100"
+          />
+        </label>
+
+        <label className="flex items-center gap-1.5 text-neutral-300">
+          <span>Swing %</span>
+          <input
+            type="number"
+            min={0}
+            max={75}
+            value={swingPctDraft}
+            onChange={(e) => setSwingPctDraft(Number(e.target.value) || 0)}
+            className="w-16 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-neutral-100"
+          />
+        </label>
+
+        <div className="flex items-center gap-1" role="group" aria-label="Patterns">
+          {state.patterns.map((pat) => {
+            const active = pat.id === state.activePatternId;
+            const letter = pat.id.replace("pattern_", "").toUpperCase();
+            return (
+              <button
+                key={pat.id}
+                type="button"
+                onClick={() => onSelectPattern(pat.id)}
+                title={pat.name}
+                className={`h-7 w-7 rounded font-mono text-xs font-semibold ${
+                  active
+                    ? "bg-neutral-100 text-neutral-950"
+                    : "border border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800"
+                }`}
+              >
+                {letter}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* music-skill Controls */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <label className="flex items-center gap-1.5 text-neutral-300">
+          <span>Key</span>
+          <select
+            value={keySignature}
+            onChange={(e) => setKeySignature(e.target.value)}
+            className="rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-neutral-100"
+          >
+            {KEY_SIGNATURES.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <select
+          aria-label="Target Pattern Scope"
+          value={scope}
+          onChange={(e) => setScope(e.target.value as "active" | "all")}
+          className="rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-neutral-100"
+        >
+          <option value="active">Active Pattern</option>
+          <option value="all">All Patterns</option>
+        </select>
+
+        <label className="flex items-center gap-1.5 text-xs text-neutral-300">
+          <input
+            type="checkbox"
+            checked={regenerateDrums}
+            onChange={(e) => setRegenerateDrums(e.target.checked)}
+            className="rounded border-neutral-700 bg-neutral-900"
+          />
+          <span>Nudge Drums</span>
+        </label>
+
+        <button
+          type="button"
+          disabled={isApplying}
+          onClick={handleApply}
+          className="rounded bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+        >
+          {isApplying ? "Applying…" : "Apply music-skill"}
+        </button>
+      </div>
+    </section>
+  );
+};
