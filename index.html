@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b0f">
+  <title>Ingrid — Drums & Solo</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <button class="brand" id="brandButton" aria-label="Ingrid Studio home">
+        <span class="brand-mark">IN</span>
+        <span>
+          <strong>INGRID</strong>
+          <small>Drums &amp; Solo</small>
+        </span>
+      </button>
+
+      <nav class="primary-nav" aria-label="Studio modes">
+        <button class="nav-tab active" data-view="sequencer">Sequencer</button>
+        <button class="nav-tab" data-view="solo">Solo</button>
+        <button class="nav-tab" data-view="song">Song</button>
+        <button class="nav-tab" data-view="studio">Studio</button>
+      </nav>
+
+      <button class="export-button" id="exportButton" title="Export project JSON">
+        <span>Export</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14"/></svg>
+      </button>
+    </header>
+
+    <main>
+      <section class="transport" aria-label="Master transport">
+        <div class="transport-left">
+          <button class="play-button" id="playButton" aria-label="Play">
+            <span class="play-icon"></span>
+            <span class="play-label">PLAY</span>
+          </button>
+          <button class="icon-button" id="stopButton" aria-label="Stop" title="Stop">
+            <span class="stop-icon"></span>
+          </button>
+          <div class="meter" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+
+        <div class="transport-controls">
+          <label class="value-control">
+            <span>BPM</span>
+            <input id="bpmInput" type="number" min="40" max="240" value="124">
+          </label>
+          <label class="value-control">
+            <span>SWING</span>
+            <div class="range-wrap"><input id="swingInput" type="range" min="0" max="75" value="10"><b id="swingValue">10%</b></div>
+          </label>
+          <div class="pattern-selector" id="patternSelector" aria-label="Patterns"></div>
+        </div>
+      </section>
+
+      <section class="workspace" id="workspace">
+        <div class="view active" id="sequencerView">
+          <section class="panel sequencer-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">DRUM MACHINE</span>
+                <h1 id="patternTitle">Pattern D: Drum Solo</h1>
+              </div>
+              <div class="panel-actions">
+                <button class="text-button" id="clearPattern">CLEAR</button>
+                <button class="text-button accent" id="randomPattern">RANDOMIZE</button>
+              </div>
+            </div>
+            <div class="step-head" id="stepHead"></div>
+            <div class="drum-grid" id="drumGrid"></div>
+          </section>
+        </div>
+
+        <div class="view" id="soloView">
+          <section class="panel solo-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">MELODIC SOLO</span>
+                <h1>Lead Jam</h1>
+              </div>
+              <div class="solo-controls">
+                <label><span>KEY</span><select id="keySelect">
+                  <option>A Minor</option><option>C Major</option><option>D Dorian</option>
+                  <option>E Phrygian</option><option>F Lydian</option><option>G Mixolydian</option>
+                </select></label>
+                <label><span>OCTAVE</span><div class="octave-control"><button id="octaveDown">−</button><b id="octaveValue">3</b><button id="octaveUp">+</button></div></label>
+              </div>
+            </div>
+            <div class="keyboard" id="keyboard"></div>
+          </section>
+        </div>
+
+        <div class="view" id="songView">
+          <section class="panel song-panel">
+            <div class="panel-heading">
+              <div><span class="eyebrow">ARRANGEMENT</span><h1>Song Structure</h1></div>
+              <button class="text-button accent" id="addSection">+ SECTION</button>
+            </div>
+            <div class="timeline" id="songTimeline"></div>
+          </section>
+        </div>
+
+        <div class="view" id="studioView">
+          <section class="studio-grid">
+            <article class="panel media-panel">
+              <div class="panel-heading compact">
+                <div><span class="eyebrow">IMAGE</span><h1>Cover Art</h1></div>
+                <span class="status-dot" id="imageStatus">DEMO</span>
+              </div>
+              <div class="art-preview" id="artPreview">
+                <div class="art-orbit"></div>
+                <div class="art-monogram">IN</div>
+              </div>
+              <textarea id="imagePrompt" placeholder="Describe cover art…">Neon abstract drum machine, midnight blue, cinematic</textarea>
+              <div class="generator-footer">
+                <div class="size-options" id="sizeOptions"><button class="active">1K</button><button>2K</button><button>4K</button></div>
+                <button class="generate-button" id="generateImage">GENERATE</button>
+              </div>
+            </article>
+
+            <article class="panel media-panel">
+              <div class="panel-heading compact">
+                <div><span class="eyebrow">VIDEO</span><h1>Visual Motion</h1></div>
+                <span class="status-dot" id="videoStatus">DEMO</span>
+              </div>
+              <label class="upload-zone" id="uploadZone">
+                <input type="file" id="photoInput" accept="image/*">
+                <span class="upload-plus">+</span>
+                <span id="uploadLabel">Drop or choose a photo</span>
+              </label>
+              <textarea id="videoPrompt" placeholder="Describe the motion…">Slow camera push, stage lights pulse with the rhythm</textarea>
+              <div class="generator-footer">
+                <div class="size-options" id="ratioOptions"><button class="active">16:9</button><button>9:16</button></div>
+                <button class="generate-button" id="generateVideo">GENERATE</button>
+              </div>
+            </article>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <div><span class="live-dot"></span><span id="engineStatus">ENGINE READY</span></div>
+      <span id="stepStatus">STEP 01 / 16</span>
+      <span id="projectName">INGRID SESSION</span>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
